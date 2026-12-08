@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mahanadi Flood & Water Monitor</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; display: flex; height: 100vh; }
+    #map { flex: 2; height: 100%; }
+    #panel { flex: 1; padding: 18px; background: #f4f7fa; overflow-y: auto; border-left: 1px solid #cbd5e1; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .topbar h2 { margin: 0; font-size: 1.25rem; }
+    button { background: #0f766e; color: #fff; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    button:hover { background: #115e59; }
+    .box { background: #fff; padding: 14px; border-radius: 8px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .box h3 { margin-top: 0; font-size: 1rem; }
+    .status { font-weight: bold; font-size: 1.1rem; color: #0f766e; }
+    .shelter-box { background: #ecfdf5; border: 1px solid #a7f3d0; padding: 10px; border-radius: 6px; margin-top: 8px; font-size: 0.92rem; }
+    .sat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.88rem; }
+    .sat-item { background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px; border-radius: 6px; }
+    .sat-item b { display: block; color: #0369a1; font-size: 0.98rem; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="panel">
+    <div class="topbar">
+      <h2 id="titleText">Mahanadi Flood Monitor</h2>
+      <button id="langBtn" onclick="toggleLang()">ଓଡ଼ିଆ / EN</button>
+    </div>
+
+    <div class="box">
+      <div class="status" id="alert">Loading...</div>
+      <p id="advice" style="margin-bottom:0;"></p>
+    </div>
+
+    <div class="box">
+      <h3 id="checkHeading">Check Any Location & Nearest Shelter</h3>
+      <p id="checkHint" style="font-size: 0.88rem; color: #475569; margin-top:0;">
+        Click anywhere on the map to check distance to the nearest high-ground relief shelter.
+      </p>
+      <div id="clickResult" class="shelter-box">No location selected yet.</div>
+    </div>
+
+    <div class="box">
+      <h3 id="satHeading">3U CubeSat Design Baseline (MAHANADI-SAT)</h3>
+      <div class="sat-grid">
+        <div class="sat-item"><b>500 km (97.4°)</b><span id="lblOrbit">Sun-Sync Orbit</span></div>
+        <div class="sat-item"><b>39.3 m / px</b><span id="lblGsd">Camera GSD</span></div>
+        <div class="sat-item"><b>120 / 360 MB</b><span id="lblData">Daily S-Band Link</span></div>
+        <div class="sat-item"><b>6.5% / 20% Max</b><span id="lblBatt">Eclipse Battery DoD</span></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3 id="metricsHeading">Live Metrics</h3>
+      <p><b><span id="lblDischarge">River Discharge (Latest)</span>:</b> <span id="discharge">-</span> m³/s</p>
+      <p><b><span id="lblWater">NDWI Water Pixels Share</span>:</b> <span id="water">-</span>%</p>
+      <p><b><span id="lblScene">Satellite Scene</span>:</b> <span id="scene">-</span></p>
+      <p style="margin-bottom:0;"><b><span id="lblCloud">Cloud Cover</span>:</b> <span id="cloud">-</span>%</p>
+    </div>
+
+    <div class="box">
+      <h3 id="histHeading">Recent & Forecast Discharge</h3>
+      <ul id="history" style="margin-bottom:0;"></ul>
+    </div>
+  </div>
+
+  <script>
+    let odia = false;
+    let latestStatus = null;
+    let lastClick = null;
+
+    const map = L.map("map").setView([20.32, 86.15], 9);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(map);
+
+    L.rectangle([[19.95, 85.65], [20.75, 86.75]], {
+      color: "#0284c7", weight: 2, fillOpacity: 0.10
+    }).addTo(map).bindPopup("Mahanadi Delta NDWI Monitoring Zone");
+
+    const shelters = [
+      { name: "Cuttack / Naraj High Ground", orName: "କଟକ / ନରାଜ ଉଚ୍ଚଭୂମି", lat: 20.4625, lon: 85.8830 },
+      { name: "Niali Delta Relief Zone", orName: "ନିଆଳି ବନ୍ୟା ଆଶ୍ରୟସ୍ଥଳୀ", lat: 20.1415, lon: 86.0682 },
+      { name: "Kendrapara Relief Zone", orName: "କେନ୍ଦ୍ରାପଡ଼ା ଆଶ୍ରୟସ୍ଥଳୀ", lat: 20.5010, lon: 86.4170 },
+      { name: "Jagatsinghpur Relief Zone", orName: "ଜଗତସିଂହପୁର ଆଶ୍ରୟସ୍ଥଳୀ", lat: 20.2549, lon: 86.1706 },
+      { name: "Gop / Puri Upland Zone", orName: "ଗୋପ / ପୁରୀ ଉଚ୍ଚସ୍ଥଳୀ", lat: 19.9834, lon: 86.0178 }
+    ];
+
+    shelters.forEach(s => {
+      L.circleMarker([s.lat, s.lon], {
+        radius: 7, color: "#047857", fillColor: "#10b981", fillOpacity: 0.9
+      }).addTo(map).bindPopup(`<b>Safe Shelter:</b> ${s.name}`);
+    });
+
+    function distanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = x => x * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function renderClickInfo() {
+      if (!lastClick) {
+        document.getElementById("clickResult").innerText = odia
+          ? "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ସ୍ଥାନ ଚୟନ କରାଯାଇ ନାହିଁ।"
+          : "No location selected yet.";
+        return;
+      }
+      const { lat, lng } = lastClick;
+      let nearest = shelters[0];
+      let minDist = distanceKm(lat, lng, nearest.lat, nearest.lon);
+
+      shelters.forEach(s => {
+        const d = distanceKm(lat, lng, s.lat, s.lon);
+        if (d < minDist) {
+          minDist = d;
+          nearest = s;
+        }
+      });
+
+      if (odia) {
+        document.getElementById("clickResult").innerHTML = `
+          <b>ଚୟନିତ ସ୍ଥାନ:</b> ${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E<br>
+          <b>ନିକଟସ୍ଥ ଆଶ୍ରୟସ୍ଥଳୀ:</b> ${nearest.orName}<br>
+          <b>ଦୂରତା:</b> ${minDist.toFixed(2)} କି.ମି.
+        `;
+      } else {
+        document.getElementById("clickResult").innerHTML = `
+          <b>Selected Point:</b> ${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E<br>
+          <b>Nearest Shelter:</b> ${nearest.name}<br>
+          <b>Distance:</b> ${minDist.toFixed(2)} km
+        `;
+      }
+    }
+
+    function renderStatus() {
+      if (!latestStatus) return;
+      const d = latestStatus;
+      if (odia) {
+        document.getElementById("alert").innerText =
+          d.alert_level === "NORMAL / SAFE" ? "ସ୍ୱାଭାବିକ / ସୁରକ୍ଷିତ" : d.alert_level;
+        document.getElementById("advice").innerText =
+          d.alert_level === "NORMAL / SAFE"
+            ? "ନଦୀର ଜଳ ପ୍ରବାହ ଏବଂ ଚିହ୍ନଟ ଜଳ ପରିମାଣ ସ୍ୱାଭାବିକ ସ୍ତରରେ ଅଛି।"
+            : d.advice;
+      } else {
+        document.getElementById("alert").innerText = d.alert_level;
+        document.getElementById("advice").innerText = d.advice;
+      }
+
+      document.getElementById("discharge").innerText = d.latest_discharge_m3s;
+      document.getElementById("water").innerText = d.water_share_pct;
+      document.getElementById("scene").innerText = d.scene_id;
+      document.getElementById("cloud").innerText = d.cloud_cover_pct;
+
+      const ul = document.getElementById("history");
+      ul.innerHTML = "";
+      d.dates.forEach((dt, i) => {
+        const li = document.createElement("li");
+        li.innerText = `${dt}: ${d.discharges[i]} m³/s`;
+        ul.appendChild(li);
+      });
+    }
+
+    function applyLabels() {
+      document.getElementById("titleText").innerText = odia ? "ମହାନଦୀ ବନ୍ୟା ପର୍ଯ୍ୟବେକ୍ଷଣ" : "Mahanadi Flood Monitor";
+      document.getElementById("checkHeading").innerText = odia ? "ସ୍ଥାନ ଓ ନିକଟସ୍ଥ ଆଶ୍ରୟସ୍ଥଳୀ ଯାଞ୍ଚ" : "Check Any Location & Nearest Shelter";
+      document.getElementById("checkHint").innerText = odia
+        ? "ନିକଟସ୍ଥ ଉଚ୍ଚଭୂମି ଆଶ୍ରୟସ୍ଥଳୀର ଦୂରତା ଜାଣିବା ପାଇଁ ମାନଚିତ୍ରରେ କ୍ଲିକ୍ କରନ୍ତୁ।"
+        : "Click anywhere on the map to check distance to the nearest high-ground relief shelter.";
+      document.getElementById("satHeading").innerText = odia ? "3U କ୍ୟୁବସାଟ୍ ଡିଜାଇନ୍ (MAHANADI-SAT)" : "3U CubeSat Design Baseline (MAHANADI-SAT)";
+      document.getElementById("lblOrbit").innerText = odia ? "ସୂର୍ଯ୍ୟ-ସମକାଳୀନ କକ୍ଷ" : "Sun-Sync Orbit";
+      document.getElementById("lblGsd").innerText = odia ? "କ୍ୟାମେରା GSD" : "Camera GSD";
+      document.getElementById("lblData").innerText = odia ? "ଦୈନିକ S-Band ଡାଟା" : "Daily S-Band Link";
+      document.getElementById("lblBatt").innerText = odia ? "ଗ୍ରହଣ ବ୍ୟାଟେରୀ ବ୍ୟବହାର" : "Eclipse Battery DoD";
+      document.getElementById("metricsHeading").innerText = odia ? "ଲାଇଭ୍ ତଥ୍ୟ" : "Live Metrics";
+      document.getElementById("lblDischarge").innerText = odia ? "ନଦୀ ଜଳ ପ୍ରବାହ (ସଦ୍ୟତମ)" : "River Discharge (Latest)";
+      document.getElementById("lblWater").innerText = odia ? "NDWI ଜଳ ଅଂଶ" : "NDWI Water Pixels Share";
+      document.getElementById("lblScene").innerText = odia ? "ସାଟେଲାଇଟ୍ ଦୃଶ୍ୟ" : "Satellite Scene";
+      document.getElementById("lblCloud").innerText = odia ? "ମେଘ ଆବରଣ" : "Cloud Cover";
+      document.getElementById("histHeading").innerText = odia ? "ପୂର୍ବ ଓ ଆଗାମୀ ଜଳ ପ୍ରବାହ" : "Recent & Forecast Discharge";
+      renderStatus();
+      renderClickInfo();
+    }
+
+    function toggleLang() {
+      odia = !odia;
+      applyLabels();
+    }
+
+    let pin = null;
+    map.on("click", e => {
+      lastClick = e.latlng;
+      if (pin) map.removeLayer(pin);
+      pin = L.marker([lastClick.lat, lastClick.lng]).addTo(map);
+      renderClickInfo();
+    });
+
+    fetch("status.json")
+      .then(r => r.json())
+      .then(d => {
+        latestStatus = d;
+        renderStatus();
+      });
+  </script>
+</body>
+</html>

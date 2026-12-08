@@ -1,0 +1,23 @@
+{
+  "scene_id": "S2C_MSIL2A_20261207T045201_R076_T45QVD_20261207T081140",
+  "scene_date": "2026-12-07 04:52:01.025000+00:00",
+  "cloud_cover_pct": 0.0004,
+  "water_share_pct": 0.14,
+  "latest_discharge_m3s": 1055.82,
+  "dates": [
+    "2026-12-06",
+    "2026-12-07",
+    "2026-12-08",
+    "2026-12-09",
+    "2026-12-10"
+  ],
+  "discharges": [
+    1077.95,
+    1070.52,
+    1063.14,
+    1058.25,
+    1055.82
+  ],
+  "alert_level": "NORMAL / SAFE",
+  "advice": "River discharge and detected water extent are in normal range."
+}
